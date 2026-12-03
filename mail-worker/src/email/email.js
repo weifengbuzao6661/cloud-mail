@@ -13,6 +13,7 @@ import telegramService from '../service/telegram-service';
 import aiService from '../service/ai-service';
 import webhookService from '../service/webhook-service';
 import { aliasNotice } from '../service/business-notices';
+import { notifyMailWs } from '../websocket/notify';
 
 export async function email(message, env, ctx) {
 
@@ -160,6 +161,7 @@ export async function email(message, env, ctx) {
 		}
 
 		emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
+		notifyMailWs(env, ctx, emailRow);
 
 
 		if (ruleType === settingConst.ruleType.RULE) {

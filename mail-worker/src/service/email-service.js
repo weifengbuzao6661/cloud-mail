@@ -27,6 +27,8 @@ import webhookService from './webhook-service';
 import { aliasNotice, internalId, wantsAlias } from './business-notices';
 import forwardMime from '../utils/forward-mime';
 import verifyUtils from '../utils/verify-utils';
+import { notifyMailWsFromContext } from '../websocket/notify';
+import proxyService from './proxy-service';
 
 const emailService = {
 
@@ -179,7 +181,7 @@ const emailService = {
 	},
 
 	toListText(item) {
-		const raw = emailUtils.formatText(item.text) || emailUtils.htmlToText(item.content);
+		const raw = emailUtils.formatText(item.text) || emailUtils.htmlToListText(item.content);
 		return raw.replace(/\s+/g, ' ').trim().slice(0, EMAIL_LIST_TEXT_LEN);
 	},
 
@@ -274,7 +276,9 @@ const emailService = {
 	},
 
 	allEmailListFilters({ emailId, name, subject, accountEmail, userEmail, type, timeSort, withCursor = true, text, searchType, startDate, endDate }) {
-		const conditions = [];
+		const conditions = [
+			ne(email.status, emailConst.status.SAVING)
+		];
 
 		if (type === 'send') {
 			conditions.push(eq(email.type, emailConst.type.SEND));
@@ -420,6 +424,8 @@ const emailService = {
 
 		const { resendTokens, r2Domain, send, domainList, ruleEmail, ruleType, webhookUrl } = await settingService.query(c);
 
+		// 引用正文里的 /proxy?url= 还原成原始外链再发。
+		content = proxyService.restoreHtml(content);
 		let { imageDataList, html } = await attService.toImageUrlHtml(c, content);
 
 		//判断是否关闭发件功能
@@ -1050,6 +1056,8 @@ const emailService = {
 
 			const emailRow = await orm(c).insert(email).values(emailData).returning().get();
 			emailRowList.push(emailRow);
+			// 站内信同样：有 userId 推收件箱，无人收件只推全部邮件。
+			notifyMailWsFromContext(c, emailRow);
 
 			//设置附件保存
 			for (const attRow of attList) {
@@ -1213,7 +1221,7 @@ const emailService = {
 					eq(email.type, emailConst.type.RECEIVE)
 				))
 			.orderBy(desc(email.emailId))
-			.limit(20);
+			.limit(50);
 
 		await this.emailAddAtt(c, list);
 		for (const item of list) {
@@ -1352,10 +1360,11 @@ const emailService = {
 			.where(
 				and(
 					gt(email.emailId, emailId),
-					eq(email.type, emailConst.type.RECEIVE)
+					eq(email.type, emailConst.type.RECEIVE),
+					ne(email.status, emailConst.status.SAVING)
 				))
 			.orderBy(desc(email.emailId))
-			.limit(20);
+			.limit(50);
 
 		await this.emailAddAtt(c, list);
 		for (const item of list) {
@@ -1377,6 +1386,7 @@ const emailService = {
 				emailRow.attList = atts;
 			});
 		}
+
 	},
 
 	async restoreByUserId(c, userId) {
