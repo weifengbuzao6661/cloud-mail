@@ -12,21 +12,25 @@ import proxyService from './service/proxy-service';
 export { MailHub } from './websocket/hub'; // Durable Object 必须从 Worker 入口导出
 // Private read-only integration: the mailbox comes from runtime settings, never from the caller.
 const inboxScope = " FROM email e JOIN account a ON a.account_id=e.account_id AND a.user_id=e.user_id WHERE lower(a.email)=? AND lower(e.to_email)=? AND a.is_del=0 AND e.is_del=0 AND e.type=0 AND e.status=0";
-const inboxFields = "SELECT e.email_id AS id, e.send_email AS sender, e.subject, e.create_time AS received_at_utc";
+const inboxFields = "SELECT e.email_id AS id, e.send_email AS sender, e.subject, e.create_time AS received_at_utc, e.message_id";
 function inboxDate(value) {
   if (value == null) return null;
-  if (typeof value !== "string" || !/^d{4}-dd-ddTdd:dd:dd(?:Z|[+-]dd:dd)$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error("Expected a timestamp with timezone and seconds");
+  if (typeof value !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error("Expected a timestamp with timezone and seconds");
   return new Date(value).toISOString().slice(0, 19).replace("T", " ");
 }
 export class DotInboxReader extends WorkerEntrypoint {
   async listInbox(query = {}) {
     const mailbox = String(this.env.DOT_MAIL_RECIPIENT || "").trim().toLowerCase();
     if (!mailbox) throw new Error("Inbox reader not configured");
-    const { subject, after, before, before_id, limit } = query ?? {};
+    const { subject, sender, after, before, before_id, limit } = query ?? {};
     const filters = [], values = [mailbox, mailbox];
     if (typeof subject === "string" && subject.trim()) {
       filters.push("instr(lower(coalesce(e.subject,'')),lower(?)) > 0");
       values.push(subject.trim().slice(0, 200));
+    }
+    if (typeof sender === "string" && sender.trim()) {
+      filters.push("instr(lower(coalesce(e.send_email,'')),lower(?)) > 0");
+      values.push(sender.trim().slice(0, 254));
     }
     const begin = inboxDate(after), end = inboxDate(before);
     if (begin) { filters.push("e.create_time >= ?"); values.push(begin); }
