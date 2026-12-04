@@ -55,3 +55,9 @@ crons = ["0 * * * *"]	# Hourly cron; resetDaySendCount only runs at UTC 0
 
 [build]
 command = "pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run build"
+
+# Internal-only mailbox bridge; recipient selection is configured in the dashboard.
+[[services]]
+binding = "DOT_MAIL_BRIDGE"
+service = "dot-mail-mcp"
+entrypoint = "HiveMailBridge"

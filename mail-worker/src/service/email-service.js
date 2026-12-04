@@ -30,6 +30,34 @@ import verifyUtils from '../utils/verify-utils';
 import { notifyMailWsFromContext } from '../websocket/notify';
 import proxyService from './proxy-service';
 
+// Independent, opt-in bridge for one internal sender/recipient pair.
+async function forwardInternalDotMail(env, rows) {
+  const bridge = env.DOT_MAIL_BRIDGE;
+  const sender = String(env.DOT_MAIL_SOURCE || '').trim().toLowerCase();
+  const recipient = String(env.DOT_MAIL_RECIPIENT || '').trim().toLowerCase();
+  if (!bridge || !sender || !recipient) return;
+  for (const row of rows) {
+    if (row.status !== 0 || !Number.isSafeInteger(row.emailId) || row.emailId < 1 ||
+        String(row.sendEmail || '').trim().toLowerCase() !== sender ||
+        String(row.toEmail || '').trim().toLowerCase() !== recipient) continue;
+    try {
+      const result = await bridge.deliver({
+        emailId: row.emailId, sendEmail: sender, toEmail: recipient,
+        name: String(row.name || '').slice(0, 256),
+        subject: String(row.subject || '').slice(0, 512),
+        text: String(row.text || '').slice(0, 98304),
+        html: String(row.content || '').slice(0, 98304),
+        messageId: String(row.messageId || '').slice(0, 512),
+        inReplyTo: String(row.inReplyTo || '').slice(0, 512),
+        references: String(row.relation || '').slice(0, 2048),
+      });
+      if (!result?.ok) console.error('Dot Mail internal bridge rejected delivery', row.emailId);
+    } catch {
+      console.error('Dot Mail internal bridge failed', row.emailId);
+    }
+  }
+}
+
 const emailService = {
 
 	async list(c, params, userId) {
@@ -619,6 +647,7 @@ const emailService = {
 			const inboxAddresses = [...receiveEmail, ...sendParams.ccEmail, ...sendParams.bccEmail];
 			const emailRowList = await this.HandleOnSiteEmail(c, inboxAddresses, emailResult, emailResult.attList);
 			await this.forwardOnSiteEmail(c, emailRowList, { sendParams: { ...sendParams, receiveEmail } });
+			await forwardInternalDotMail(c.env, emailRowList);
 			yield { emails: [emailResult] };
 		}
 	},
